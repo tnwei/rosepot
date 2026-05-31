@@ -18,6 +18,9 @@ c.ServerApp.open_browser = False
 c.ServerApp.allow_root = False
 c.ServerApp.root_dir = "/home/jovyan/work"
 
+# Disable the "Jupyter News" notification popup
+c.LabApp.news_url = ""
+
 # Load the lockdown server extension (size-gates /files and /nbconvert routes)
 c.ServerApp.jpserver_extensions = {
     "lockdown": True,
