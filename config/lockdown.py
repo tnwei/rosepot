@@ -51,8 +51,13 @@ class LargeFileBlockHandler(JupyterHandler):
                 f"({size} > {MAX_DOWNLOAD_SIZE} bytes, ~{MAX_DOWNLOAD_SIZE // (1024*1024)}MB limit)"
             )
             return
-        # Fall through — not blocked; Jupyter's default handler serves the file
-        raise HTTPError(404)  # let the default handler take over
+        # Serve small files directly
+        import mimetypes
+        content_type, _ = mimetypes.guess_type(full_path)
+        self.set_header("Content-Type", content_type or "application/octet-stream")
+        self.set_header("Content-Length", str(size))
+        with open(full_path, "rb") as f:
+            self.write(f.read())
 
 
 class NbconvertBlockHandler(JupyterHandler):
