@@ -89,15 +89,24 @@ STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/files/test_dl.ipynb?token
 [ "$STATUS" = "403" ] && ok "/files/test_dl.ipynb returns 403" || fail "/files/test_dl.ipynb returned $STATUS (expected 403)"
 
 echo ""
-echo "--- [4] Large file download blocked ---"
-docker exec "$CONTAINER" su jovyan -c "dd if=/dev/zero of=/home/jovyan/work/large.bin bs=1M count=11 2>/dev/null" 2>/dev/null
-STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/files/large.bin?token=$TOKEN")
-[ "$STATUS" = "403" ] && ok "/files/large.bin (11MB) returns 403" || fail "/files/large.bin returned $STATUS (expected 403)"
+echo "--- [4] Large safetensors download allowed ---"
+docker exec "$CONTAINER" su jovyan -c \
+  "/opt/conda/bin/python3 -c \"
+import struct, json
+header = json.dumps({'big': {'dtype': 'F32', 'shape': [4096, 4096], 'data_offsets': [0, 67108864]}}).encode()
+with open('/home/jovyan/work/big.safetensors', 'wb') as f:
+    f.write(struct.pack('<Q', len(header)))
+    f.write(header)
+    f.write(b'\\x00' * 67108864)
+\"" 2>/dev/null
+STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/files/big.safetensors?token=$TOKEN")
+[ "$STATUS" = "200" ] && ok "/files/big.safetensors (~64MB) returns 200" || fail "/files/big.safetensors returned $STATUS (expected 200)"
 
 echo ""
-echo "--- [5] Large file error message ---"
-BODY=$(curl -s "$BASE/files/large.bin?token=$TOKEN")
-echo "$BODY" | grep -q "exceeds maximum download size" && ok "/files/ body mentions size limit" || fail "/files/ body was: $BODY"
+echo "--- [5] Large CSV download allowed ---"
+docker exec "$CONTAINER" su jovyan -c "dd if=/dev/zero of=/home/jovyan/work/big.csv bs=1M count=20 2>/dev/null && sed -i '1s/^/a,b,c\\n/' /home/jovyan/work/big.csv" 2>/dev/null
+STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/files/big.csv?token=$TOKEN")
+[ "$STATUS" = "200" ] && ok "/files/big.csv (~20MB) returns 200" || fail "/files/big.csv returned $STATUS (expected 200)"
 
 echo ""
 echo "--- [6] Nbconvert blocked ---"
@@ -222,9 +231,8 @@ echo "  Results: $PASS passed, $FAIL failed"
 echo "=============================="
 echo ""
 echo "Manual checks still needed (browser):"
-echo "  - File menu has Download option (for small files)"
+echo "  - File menu has Download option"
 echo "  - Filebrowser right-click has Download option"
 echo "  - No Terminal in Launcher or File menu"
-echo "  - Large files (>10MB) cannot be downloaded"
 echo ""
 echo "  JupyterLab URL: $BASE/lab?token=$TOKEN"

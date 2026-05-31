@@ -27,7 +27,6 @@ from jupyter_server.utils import url_path_join
 from traitlets import default
 from tornado.web import HTTPError
 
-MAX_DOWNLOAD_SIZE = 10 * 1024 * 1024  # 10 MB
 _VALIDATE_CHUNK = 4096  # read at most 4 KB for content-based validation
 
 # Maps lowercase extension (with dot, e.g. ".csv") to a validator callable.
@@ -158,17 +157,9 @@ class LockdownFileHandler(AuthenticatedFileHandler):
         # self.root is set by StaticFileHandler from the 'path' kwarg
         full_path = os.path.join(self.root, path.lstrip("/"))
 
-        # --- size gate ---
-        size = _get_size(full_path)
-        if size == 0:
+        # --- existence check ---
+        if _get_size(full_path) == 0:
             raise HTTPError(404, f"File not found: {path}")
-        if size > MAX_DOWNLOAD_SIZE:
-            raise HTTPError(
-                403,
-                f"File exceeds maximum download size "
-                f"({size} > {MAX_DOWNLOAD_SIZE} bytes, "
-                f"~{MAX_DOWNLOAD_SIZE // (1024 * 1024)}MB limit)",
-            )
 
         # --- allowed-type gate ---
         _validate_allowed_file(full_path)
@@ -213,7 +204,6 @@ def _load_jupyter_server_extension(server_app):
     )
     allowed = ", ".join(sorted(_FILE_VALIDATORS)) or "(none)"
     server_app.log.info(
-        "lockdown: /files allows %s (max %dMB), /nbconvert fully blocked",
+        "lockdown: /files allows %s (no size limit), /nbconvert fully blocked",
         allowed,
-        MAX_DOWNLOAD_SIZE // (1024 * 1024),
     )
