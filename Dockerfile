@@ -26,7 +26,9 @@ COPY config/lockdown.py /opt/lockdown/lockdown.py
 ENV PYTHONPATH=/opt/lockdown
 
 # Working dir for the kernel
-RUN mkdir -p /home/jovyan/work && chown -R jovyan:users /home/jovyan/work
+# Students get dropped to ~/work but we give access to ~ since
+# packages assume that dir is available for caching!
+RUN mkdir -p /home/jovyan/work && chown -R jovyan:users /home/jovyan
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh

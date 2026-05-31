@@ -41,5 +41,5 @@ else
     # Non-fatal — some deployments disable IPv6 at the kernel level
 fi
 
-# Drop to jovyan and exec jupyter
-exec su jovyan -c "cd /home/jovyan/work && exec /opt/conda/bin/jupyter lab"
+# Drop to jovyan (login shell so $HOME is correct) and exec jupyter
+exec su - jovyan -c "cd /home/jovyan/work && exec /opt/conda/bin/jupyter lab"
