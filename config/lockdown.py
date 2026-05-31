@@ -3,15 +3,16 @@
 Each allowed type registers a validator function in _FILE_VALIDATORS.
 A validator receives the absolute path and must raise HTTPError on failure.
 
-KEY ARCHITECTURAL NOTE:
-  We do NOT register /files/ via web_app.add_handlers(). Tornado matches
-  routes in registration order, and jupyter-server already registers its
-  built-in /files route first.
+We block file download by setting ServerApp.contents_manager_class to
+a custom LockdownContentsManager (subclasses AsyncLargeFileManager), which
+has a custom files_handler_class that is another custom LockdownFileHandler
 
-  In jupyter-server 2.x, `_load_jupyter_server_extension()` runs after
-  `init_webapp()`, so changing `contents_manager.files_handler_class` there
-  is too late. We therefore replace the already-registered Tornado /files
-  route in-place during extension load.
+This module therefore provides:
+- LockdownFileHandler: the actual /files policy enforcement
+- LockdownContentsManager: wires that handler into Jupyter's built-in
+  `/files` route before the web app is constructed
+- _load_jupyter_server_extension(): only adds the independent
+  `/nbconvert/...` block
 
 Loaded via jupyter_server_config.py.
 """
@@ -21,7 +22,9 @@ import os
 import struct
 
 from jupyter_server.base.handlers import AuthenticatedFileHandler, JupyterHandler
+from jupyter_server.services.contents.largefilemanager import AsyncLargeFileManager
 from jupyter_server.utils import url_path_join
+from traitlets import default
 from tornado.web import HTTPError
 
 MAX_DOWNLOAD_SIZE = 10 * 1024 * 1024  # 10 MB
@@ -143,44 +146,11 @@ def _validate_allowed_file(full_path: str) -> None:
     validator(full_path)
 
 
-def _replace_files_handler(router) -> int:
-    """Recursively replace built-in /files handlers in a Tornado router tree."""
-    replaced = 0
-    for rule in getattr(router, "rules", []):
-        target = getattr(rule, "target", None)
-        if hasattr(target, "rules"):
-            replaced += _replace_files_handler(target)
-            continue
-
-        matcher = getattr(rule, "matcher", None)
-        regex = getattr(matcher, "regex", None)
-        pattern = getattr(regex, "pattern", "")
-        if "/files/(.*)" not in pattern:
-            continue
-
-        rule.target = LockdownFileHandler
-        replaced += 1
-
-    return replaced
-
-
-def _patch_live_files_route(web_app) -> int:
-    """Replace all live /files route targets with LockdownFileHandler."""
-    replaced = 0
-    for attr in ("default_router", "wildcard_router"):
-        router = getattr(web_app, attr, None)
-        if router is not None:
-            replaced += _replace_files_handler(router)
-    return replaced
-
-
 class LockdownFileHandler(AuthenticatedFileHandler):
     """Drop-in replacement for the built-in /files/ handler.
 
     Validates extension, size, and content; then delegates to
-    StaticFileHandler for serving.  Registered via
-    contents_manager.files_handler_class so it sits inside the default
-    Tornado host block and actually fires (unlike add_handlers).
+    StaticFileHandler for serving.
     """
 
     async def get(self, path: str, include_body: bool = True) -> None:
@@ -208,6 +178,18 @@ class LockdownFileHandler(AuthenticatedFileHandler):
         await super().get(path, include_body=include_body)
 
 
+class LockdownContentsManager(AsyncLargeFileManager):
+    """Contents manager that installs LockdownFileHandler on Jupyter's /files route."""
+
+    @default("files_handler_class")
+    def _files_handler_class_default(self):
+        return LockdownFileHandler
+
+    @default("files_handler_params")
+    def _files_handler_params_default(self):
+        return {"path": self.root_dir}
+
+
 class NbconvertBlockHandler(JupyterHandler):
     """Always block nbconvert — notebook export path is not needed."""
 
@@ -222,11 +204,7 @@ def _jupyter_server_extension_points():
 
 def _load_jupyter_server_extension(server_app):
     web_app = server_app.web_app
-    replaced = _patch_live_files_route(web_app)
-    if replaced == 0:
-        raise RuntimeError("lockdown failed to replace the live /files handler")
-
-    # Block /nbconvert/ via add_handlers (no contents-manager hook exists)
+    # Block /nbconvert/ via add_handlers; /files is handled by LockdownContentsManager.
     base_url = web_app.settings["base_url"]
     web_app.add_handlers(
         r".*$",
@@ -236,8 +214,7 @@ def _load_jupyter_server_extension(server_app):
     )
     allowed = ", ".join(sorted(_FILE_VALIDATORS)) or "(none)"
     server_app.log.info(
-        "lockdown: /files allows %s (max %dMB), /nbconvert fully blocked; patched %d live routes",
+        "lockdown: /files allows %s (max %dMB), /nbconvert fully blocked",
         allowed,
         MAX_DOWNLOAD_SIZE // (1024 * 1024),
-        replaced,
     )

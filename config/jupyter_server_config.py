@@ -12,6 +12,7 @@ import sys
 
 # Make lockdown importable regardless of PYTHONPATH / su - behaviour
 sys.path.insert(0, "/opt/lockdown")
+from lockdown import LockdownContentsManager
 
 c = get_config()  # noqa: F821
 
@@ -21,6 +22,7 @@ c.ServerApp.port = 8888
 c.ServerApp.open_browser = False
 c.ServerApp.allow_root = False
 c.ServerApp.root_dir = "/home/jovyan/work"
+c.ServerApp.contents_manager_class = LockdownContentsManager
 
 # Disable the "Jupyter News" notification popup
 c.LabApp.news_url = ""
