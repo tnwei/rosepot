@@ -1,8 +1,7 @@
 """Jupyter server config for the locked-down olympiad image.
 
-Loaded by jupyter at startup. Wires in the custom ContentsManager and the
-download-blocking server extension, disables terminals, and binds the server
-to all interfaces on port 8888.
+Loaded by jupyter at startup. Disables terminals, binds to all interfaces
+on port 8888, and loads the lockdown server extension.
 
 Token is supplied via JUPYTER_TOKEN env var; the entrypoint refuses to start
 if it is unset, so this config does not need to enforce it again.
@@ -18,9 +17,6 @@ c.ServerApp.port = 8888
 c.ServerApp.open_browser = False
 c.ServerApp.allow_root = False
 c.ServerApp.root_dir = "/home/jovyan/work"
-
-# Custom contents manager: refuses downloads of files >10MB
-c.ServerApp.contents_manager_class = "lockdown.LockedContentsManager"
 
 # Load the lockdown server extension (size-gates /files and /nbconvert routes)
 c.ServerApp.jpserver_extensions = {

@@ -11,7 +11,6 @@ import mimetypes
 import os
 import struct
 
-from jupyter_server.services.contents.largefilemanager import LargeFileManager
 from jupyter_server.utils import url_path_join
 from jupyter_server.base.handlers import JupyterHandler
 from tornado.web import HTTPError
@@ -134,24 +133,6 @@ def _validate_allowed_file(full_path: str) -> None:
     if validator is None:
         raise HTTPError(403, f"File type '{ext}' is not allowed for download")
     validator(full_path)
-
-
-class LockedContentsManager(LargeFileManager):
-    """Refuse content reads for unapproved or oversized files."""
-
-    def get(self, path, content=True, type=None, format=None):
-        if content:
-            full_path = os.path.join(self.root_dir, path)
-            size = _get_size(full_path)
-            if size > MAX_DOWNLOAD_SIZE:
-                raise HTTPError(
-                    403,
-                    f"File exceeds maximum download size "
-                    f"({size} > {MAX_DOWNLOAD_SIZE} bytes, "
-                    f"~{MAX_DOWNLOAD_SIZE // (1024*1024)}MB limit)",
-                )
-            _validate_allowed_file(full_path)
-        return super().get(path=path, content=content, type=type, format=format)
 
 
 class LargeFileBlockHandler(JupyterHandler):
