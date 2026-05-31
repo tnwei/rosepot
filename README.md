@@ -2,7 +2,7 @@
 
 Locked down Jupyter Lab image for AI olympiad competitions by blocking the following:
 
-- No terminal, no internet access, no download of large files (>10MB)
+- No terminal, no internet access, no download of files except of safetensors or csv
 
 The goal is to:
 
@@ -11,7 +11,7 @@ The goal is to:
 
 While still allowing these to occur:
 
-- Download of CSV for submissions to a competition web portal
+- Download of CSV / safetensors for submissions to a competition web portal
 - The same competition data mounted per student on startup, but not baked into the container image
 
 Assumptions:
@@ -23,3 +23,9 @@ Assumptions:
 ## Testing
 
 Build image with `make build` and then up the container with `make devup`. Run automated tests that up the container and tests for lockdown checks with `make devtest`.
+
+## Mounting data
+
+Suggested to mount data volumes onto `/home/jovyan/work/data` as read only. Any dirs under `/work` will be visible in the Jupyter file browser to students.
+
+Note: make sure the mounted data volume is readable by all users, or owned by uid 1000 which is the expected container host
