@@ -10,45 +10,69 @@ BASE="http://localhost:8888"
 PASS=0
 FAIL=0
 
-ok()   { echo "  PASS: $1"; PASS=$((PASS+1)); }
-fail() { echo "  FAIL: $1"; FAIL=$((FAIL+1)); }
+ok() {
+  echo "  PASS: $1"
+  PASS=$((PASS + 1))
+}
+fail() {
+  echo "  FAIL: $1"
+  FAIL=$((FAIL + 1))
+}
 
 cleanup() {
-    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
 echo "==> Starting container..."
 cleanup
 docker run -d \
-    --cap-add=NET_ADMIN \
-    -p 8888:8888 \
-    -e JUPYTER_TOKEN="$TOKEN" \
-    --name "$CONTAINER" \
-    rosepot:dev >/dev/null
+  --cap-add=NET_ADMIN \
+  -p 8888:8888 \
+  -e JUPYTER_TOKEN="$TOKEN" \
+  --name "$CONTAINER" \
+  rosepot:dev >/dev/null
 
 echo "    Waiting for JupyterLab to be ready..."
 for i in $(seq 1 30); do
-    if curl -sf "$BASE/api?token=$TOKEN" >/dev/null 2>&1; then break; fi
-    sleep 2
+  # Only check if api is up without token, token check is separate matter!
+  if curl -sf "$BASE/api" >/dev/null 2>&1; then break; fi
+  sleep 2
 done
 
 echo ""
 echo "--- [1] Token enforcement ---"
 OUTPUT=$(docker run --rm --cap-add=NET_ADMIN rosepot:dev 2>&1 || true)
 if echo "$OUTPUT" | grep -q "JUPYTER_TOKEN must be set"; then
-    ok "Container refuses to start without JUPYTER_TOKEN"
+  ok "Container refuses to start without JUPYTER_TOKEN"
 else
-    fail "Container started without JUPYTER_TOKEN (got: $OUTPUT)"
+  fail "Container started without JUPYTER_TOKEN (got: $OUTPUT)"
 fi
 
 echo ""
 echo "--- [2] Lockdown extension loaded ---"
 LOGS=$(docker logs "$CONTAINER" 2>&1)
 if echo "$LOGS" | grep -q "lockdown: /files allows"; then
-    ok "lockdown extension loaded with CSV-only gating"
+  ok "lockdown extension loaded with CSV-only gating"
 else
-    fail "lockdown extension did not load (check docker logs $CONTAINER)"
+  fail "lockdown extension did not load (check docker logs $CONTAINER)"
+fi
+
+echo ""
+echo "--- [2b] Supplied token accepted ---"
+STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/api/contents?token=$TOKEN")
+if [ "$STATUS" = "200" ]; then
+  ok "Supplied JUPYTER_TOKEN is accepted by authenticated API"
+else
+  fail "Supplied JUPYTER_TOKEN was not accepted by authenticated API (got $STATUS, expected 200)"
+  echo ""
+  echo "Stopping early because auth-dependent HTTP checks would be misleading."
+  echo "Inspect container logs for the actual token Jupyter started with."
+  echo ""
+  echo "=============================="
+  echo "  Results: $PASS passed, $FAIL failed"
+  echo "=============================="
+  exit 1
 fi
 
 echo ""
@@ -83,7 +107,7 @@ STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/nbconvert/html/anything.i
 echo ""
 echo "--- [7] Egress firewall: HTTP blocked ---"
 RESULT=$(docker exec "$CONTAINER" su jovyan -c \
-    "/opt/conda/bin/python3 -c \"
+  "/opt/conda/bin/python3 -c \"
 import requests, sys
 try:
     requests.get('https://google.com', timeout=10)
@@ -96,7 +120,7 @@ except Exception as e:
 echo ""
 echo "--- [8] Egress firewall: DNS blocked ---"
 RESULT=$(docker exec "$CONTAINER" su jovyan -c \
-    "/opt/conda/bin/python3 -c \"
+  "/opt/conda/bin/python3 -c \"
 import socket
 try:
     socket.gethostbyname('google.com')
@@ -109,7 +133,7 @@ except Exception as e:
 echo ""
 echo "--- [9] Kernel basic sanity ---"
 RESULT=$(docker exec "$CONTAINER" su jovyan -c \
-    "/opt/conda/bin/python3 -c \"
+  "/opt/conda/bin/python3 -c \"
 import os
 files = os.listdir('/home/jovyan/work')
 print('ok', files)
@@ -117,7 +141,7 @@ print('ok', files)
 echo "$RESULT" | grep -q "^ok" && ok "Kernel can list /home/jovyan/work" || fail "Kernel failed: $RESULT"
 
 RESULT=$(docker exec "$CONTAINER" su jovyan -c \
-    "/opt/conda/bin/python3 -c \"
+  "/opt/conda/bin/python3 -c \"
 import torch
 print('cuda:', torch.cuda.is_available())
 \"" 2>/dev/null)
