@@ -1,0 +1,7 @@
+{
+  "disabledExtensions": {
+    "@jupyterlab/terminal-extension": true,
+    "@jupyterlab/help-extension:open": true,
+    "@jupyterlab/extensionmanager-extension": true
+  }
+}
