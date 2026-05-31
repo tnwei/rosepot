@@ -8,6 +8,10 @@ if it is unset, so this config does not need to enforce it again.
 """
 
 import os
+import sys
+
+# Make lockdown importable regardless of PYTHONPATH / su - behaviour
+sys.path.insert(0, "/opt/lockdown")
 
 c = get_config()  # noqa: F821
 

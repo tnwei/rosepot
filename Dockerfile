@@ -23,7 +23,6 @@ RUN mkdir -p /opt/lockdown /etc/jupyter
 COPY config/page_config.json /opt/conda/share/jupyter/lab/settings/page_config.json
 COPY config/jupyter_server_config.py /etc/jupyter/jupyter_server_config.py
 COPY config/lockdown.py /opt/lockdown/lockdown.py
-ENV PYTHONPATH=/opt/lockdown
 
 # Working dir for the kernel
 # Students get dropped to ~/work but we give access to ~ since
