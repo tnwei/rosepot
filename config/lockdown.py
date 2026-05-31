@@ -4,14 +4,14 @@ Each allowed type registers a validator function in _FILE_VALIDATORS.
 A validator receives the absolute path and must raise HTTPError on failure.
 
 KEY ARCHITECTURAL NOTE:
-  We do NOT register /files/ via web_app.add_handlers().  Tornado matches
+  We do NOT register /files/ via web_app.add_handlers(). Tornado matches
   routes in registration order, and jupyter-server already registers its
-  built-in AuthenticatedFileHandler on /files/ first.  A new add_handlers()
-  call creates a separate host block that Tornado never reaches.
+  built-in /files route first.
 
-  Instead we replace contents_manager.files_handler_class with
-  LockdownFileHandler (which subclasses AuthenticatedFileHandler).  This
-  swaps the handler *inside* the default host block so it actually fires.
+  In jupyter-server 2.x, `_load_jupyter_server_extension()` runs after
+  `init_webapp()`, so changing `contents_manager.files_handler_class` there
+  is too late. We therefore replace the already-registered Tornado /files
+  route in-place during extension load.
 
 Loaded via jupyter_server_config.py.
 """
@@ -143,6 +143,37 @@ def _validate_allowed_file(full_path: str) -> None:
     validator(full_path)
 
 
+def _replace_files_handler(router) -> int:
+    """Recursively replace built-in /files handlers in a Tornado router tree."""
+    replaced = 0
+    for rule in getattr(router, "rules", []):
+        target = getattr(rule, "target", None)
+        if hasattr(target, "rules"):
+            replaced += _replace_files_handler(target)
+            continue
+
+        matcher = getattr(rule, "matcher", None)
+        regex = getattr(matcher, "regex", None)
+        pattern = getattr(regex, "pattern", "")
+        if "/files/(.*)" not in pattern:
+            continue
+
+        rule.target = LockdownFileHandler
+        replaced += 1
+
+    return replaced
+
+
+def _patch_live_files_route(web_app) -> int:
+    """Replace all live /files route targets with LockdownFileHandler."""
+    replaced = 0
+    for attr in ("default_router", "wildcard_router"):
+        router = getattr(web_app, attr, None)
+        if router is not None:
+            replaced += _replace_files_handler(router)
+    return replaced
+
+
 class LockdownFileHandler(AuthenticatedFileHandler):
     """Drop-in replacement for the built-in /files/ handler.
 
@@ -190,30 +221,12 @@ def _jupyter_server_extension_points():
 
 
 def _load_jupyter_server_extension(server_app):
-    cm = server_app.contents_manager
-
-    # Swap the /files/ handler BEFORE get_extra_handlers() registers routes
-    cm.files_handler_class = LockdownFileHandler
-
-    # FALLBACK: if files_handler_class doesn't hook in, comment out the
-    # line above and uncomment below.  This monkey-patches Tornado's
-    # default host block directly.
-    #
-    # from tornado.web import URLSpec
-    # for host, handlers in web_app.handlers:
-    #     for i, spec in enumerate(handlers):
-    #         if isinstance(spec, URLSpec) and "/files/" in spec.regex.pattern:
-    #             handlers[i] = URLSpec(
-    #                 spec.regex.pattern,
-    #                 LockdownFileHandler,
-    #                 kwargs=spec.kwargs,
-    #                 name=spec.name,
-    #             )
-    #             server_app.log.warning("[lockdown] monkey-patched /files/")
-    #             break
-
-    # Block /nbconvert/ via add_handlers (no files_handler_class hook exists)
     web_app = server_app.web_app
+    replaced = _patch_live_files_route(web_app)
+    if replaced == 0:
+        raise RuntimeError("lockdown failed to replace the live /files handler")
+
+    # Block /nbconvert/ via add_handlers (no contents-manager hook exists)
     base_url = web_app.settings["base_url"]
     web_app.add_handlers(
         r".*$",
@@ -223,7 +236,8 @@ def _load_jupyter_server_extension(server_app):
     )
     allowed = ", ".join(sorted(_FILE_VALIDATORS)) or "(none)"
     server_app.log.info(
-        "lockdown: /files allows %s (max %dMB), /nbconvert fully blocked",
+        "lockdown: /files allows %s (max %dMB), /nbconvert fully blocked; patched %d live routes",
         allowed,
         MAX_DOWNLOAD_SIZE // (1024 * 1024),
+        replaced,
     )

@@ -41,5 +41,6 @@ else
     # Non-fatal — some deployments disable IPv6 at the kernel level
 fi
 
-# Drop to jovyan (login shell so $HOME is correct) and exec jupyter
-exec su - jovyan -c "cd /home/jovyan/work && exec /opt/conda/bin/jupyter lab"
+# Drop to jovyan and exec jupyter.
+# Use plain `su` rather than `su -` so JUPYTER_TOKEN survives the user switch.
+exec su jovyan -c "cd /home/jovyan/work && exec /opt/conda/bin/jupyter lab"
