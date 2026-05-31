@@ -64,8 +64,9 @@ def _validate_csv(full_path: str) -> None:
       1. Not empty.
       2. First non-whitespace byte is not '{' or '[' (rejects renamed
          .ipynb / JSON).
-      3. Contains a newline (no single-line blobs).
-      4. Header row contains at least one comma.
+      3. The first row contains at least one comma.
+
+    A single-line CSV without a trailing newline is allowed.
     """
     try:
         with open(full_path, "rb") as f:
@@ -81,10 +82,8 @@ def _validate_csv(full_path: str) -> None:
         raise _reject(".csv", "content appears to be JSON")
 
     nl = chunk.find(b"\n")
-    if nl == -1:
-        raise _reject(".csv", "no newline found in first 4 KB")
-
-    if b"," not in chunk[:nl]:
+    first_row = chunk if nl == -1 else chunk[:nl]
+    if b"," not in first_row:
         raise _reject(".csv", "header row contains no commas")
 
 

@@ -162,12 +162,10 @@ BODY=$(curl -s "$BASE/files/renamed.csv?token=$TOKEN")
 echo "$BODY" | grep -q "appears to be JSON" && ok "  body mentions JSON detection" || fail "  body was: $BODY"
 
 echo ""
-echo "--- [12] CSV validator: single-line .csv blocked ---"
+echo "--- [12] CSV validator: single-line .csv allowed ---"
 docker exec "$CONTAINER" su jovyan -c "printf 'a,b,c' > /home/jovyan/work/singleline.csv" 2>/dev/null
 STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/files/singleline.csv?token=$TOKEN")
-BODY=$(curl -s "$BASE/files/singleline.csv?token=$TOKEN")
-[ "$STATUS" = "403" ] && ok "/files/singleline.csv (no newline) returns 403" || fail "/files/singleline.csv returned $STATUS (expected 403)"
-echo "$BODY" | grep -q "no newline" && ok "  body mentions newline requirement" || fail "  body was: $BODY"
+[ "$STATUS" = "200" ] && ok "/files/singleline.csv (no trailing newline) returns 200" || fail "/files/singleline.csv returned $STATUS (expected 200)"
 
 echo ""
 echo "--- [13] CSV validator: no-comma .csv blocked ---"
