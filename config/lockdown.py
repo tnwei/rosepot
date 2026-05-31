@@ -153,6 +153,8 @@ class LockdownFileHandler(AuthenticatedFileHandler):
     """
 
     async def get(self, path: str, include_body: bool = True) -> None:
+        # DEBUG: uncomment to verify handler is firing via docker logs
+        # self.log.error("[lockdown] FIRED path=%r", path)
         # self.root is set by StaticFileHandler from the 'path' kwarg
         full_path = os.path.join(self.root, path.lstrip("/"))
 
@@ -192,6 +194,23 @@ def _load_jupyter_server_extension(server_app):
 
     # Swap the /files/ handler BEFORE get_extra_handlers() registers routes
     cm.files_handler_class = LockdownFileHandler
+
+    # FALLBACK: if files_handler_class doesn't hook in, comment out the
+    # line above and uncomment below.  This monkey-patches Tornado's
+    # default host block directly.
+    #
+    # from tornado.web import URLSpec
+    # for host, handlers in web_app.handlers:
+    #     for i, spec in enumerate(handlers):
+    #         if isinstance(spec, URLSpec) and "/files/" in spec.regex.pattern:
+    #             handlers[i] = URLSpec(
+    #                 spec.regex.pattern,
+    #                 LockdownFileHandler,
+    #                 kwargs=spec.kwargs,
+    #                 name=spec.name,
+    #             )
+    #             server_app.log.warning("[lockdown] monkey-patched /files/")
+    #             break
 
     # Block /nbconvert/ via add_handlers (no files_handler_class hook exists)
     web_app = server_app.web_app
