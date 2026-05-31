@@ -27,10 +27,7 @@ class LockedContentsManager(LargeFileManager):
 
     def get(self, path, content=True, type=None, format=None):
         if content:
-            root_dir = os.path.realpath(self.root_dir)
-            full_path = os.path.realpath(os.path.join(root_dir, path))
-            if not full_path.startswith(root_dir + os.sep):
-                raise HTTPError(403, "Access denied")
+            full_path = os.path.join(self.root_dir, path)
             size = _get_size(full_path)
             if size > MAX_DOWNLOAD_SIZE:
                 raise HTTPError(
@@ -45,9 +42,9 @@ class LargeFileBlockHandler(JupyterHandler):
     """Block direct file downloads that exceed MAX_DOWNLOAD_SIZE."""
 
     async def get(self, path):
-        root_dir = os.path.realpath(self.settings["contents_manager"].root_dir)
-        full_path = os.path.realpath(os.path.join(root_dir, path))
-        if not full_path.startswith(root_dir + os.sep):
+        root_dir = os.path.abspath(self.settings["contents_manager"].root_dir)
+        full_path = os.path.abspath(os.path.join(root_dir, path))
+        if os.path.commonpath([root_dir, full_path]) != root_dir:
             raise HTTPError(403, "Access denied")
         size = _get_size(full_path)
         if size == 0:
