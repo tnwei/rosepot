@@ -3,16 +3,25 @@
 Each allowed type registers a validator function in _FILE_VALIDATORS.
 A validator receives the absolute path and must raise HTTPError on failure.
 
+KEY ARCHITECTURAL NOTE:
+  We do NOT register /files/ via web_app.add_handlers().  Tornado matches
+  routes in registration order, and jupyter-server already registers its
+  built-in AuthenticatedFileHandler on /files/ first.  A new add_handlers()
+  call creates a separate host block that Tornado never reaches.
+
+  Instead we replace contents_manager.files_handler_class with
+  LockdownFileHandler (which subclasses AuthenticatedFileHandler).  This
+  swaps the handler *inside* the default host block so it actually fires.
+
 Loaded via jupyter_server_config.py.
 """
 
 import json
-import mimetypes
 import os
 import struct
 
+from jupyter_server.base.handlers import AuthenticatedFileHandler, JupyterHandler
 from jupyter_server.utils import url_path_join
-from jupyter_server.base.handlers import JupyterHandler
 from tornado.web import HTTPError
 
 MAX_DOWNLOAD_SIZE = 10 * 1024 * 1024  # 10 MB
@@ -83,11 +92,9 @@ def _validate_safetensors(full_path: str) -> None:
     A safetensors file is:  8-byte header (u64 LE = JSON header length),
     followed by the JSON metadata header, then raw tensor data.
     """
-    size = _get_size(full_path)
+    size = os.path.getsize(full_path)
     if size < 8:
         raise _reject(".safetensors", "file too small (min 8 bytes)")
-    if size > MAX_DOWNLOAD_SIZE:
-        raise _reject(".safetensors", f"exceeds {MAX_DOWNLOAD_SIZE // (1024*1024)}MB limit")
 
     try:
         with open(full_path, "rb") as f:
@@ -123,6 +130,7 @@ def _validate_safetensors(full_path: str) -> None:
 
 
 
+
 def _validate_allowed_file(full_path: str) -> None:
     """Look up the file's extension in the validator registry and run it.
 
@@ -135,40 +143,36 @@ def _validate_allowed_file(full_path: str) -> None:
     validator(full_path)
 
 
-class LargeFileBlockHandler(JupyterHandler):
-    """Serve only allowlisted files under MAX_DOWNLOAD_SIZE."""
+class LockdownFileHandler(AuthenticatedFileHandler):
+    """Drop-in replacement for the built-in /files/ handler.
 
-    async def get(self, path):
-        root_dir = os.path.abspath(self.settings["contents_manager"].root_dir)
-        full_path = os.path.abspath(os.path.join(root_dir, path))
-        if os.path.commonpath([root_dir, full_path]) != root_dir:
-            raise HTTPError(403, "Access denied")
+    Validates extension, size, and content; then delegates to
+    StaticFileHandler for serving.  Registered via
+    contents_manager.files_handler_class so it sits inside the default
+    Tornado host block and actually fires (unlike add_handlers).
+    """
+
+    async def get(self, path: str, include_body: bool = True) -> None:
+        # self.root is set by StaticFileHandler from the 'path' kwarg
+        full_path = os.path.join(self.root, path.lstrip("/"))
+
+        # --- size gate ---
         size = _get_size(full_path)
         if size == 0:
             raise HTTPError(404, f"File not found: {path}")
         if size > MAX_DOWNLOAD_SIZE:
-            self.set_status(403)
-            self.finish(
+            raise HTTPError(
+                403,
                 f"File exceeds maximum download size "
                 f"({size} > {MAX_DOWNLOAD_SIZE} bytes, "
-                f"~{MAX_DOWNLOAD_SIZE // (1024*1024)}MB limit)"
+                f"~{MAX_DOWNLOAD_SIZE // (1024 * 1024)}MB limit)",
             )
-            return
 
         # --- allowed-type gate ---
-        try:
-            _validate_allowed_file(full_path)
-        except HTTPError as e:
-            self.set_status(e.status_code)
-            self.finish(e.log_message or str(e))
-            return
+        _validate_allowed_file(full_path)
 
-        # Serve
-        content_type, _ = mimetypes.guess_type(full_path)
-        self.set_header("Content-Type", content_type or "application/octet-stream")
-        self.set_header("Content-Length", str(size))
-        with open(full_path, "rb") as f:
-            self.write(f.read())
+        # Hand off to StaticFileHandler for actual serving
+        await super().get(path, include_body=include_body)
 
 
 class NbconvertBlockHandler(JupyterHandler):
@@ -184,12 +188,17 @@ def _jupyter_server_extension_points():
 
 
 def _load_jupyter_server_extension(server_app):
+    cm = server_app.contents_manager
+
+    # Swap the /files/ handler BEFORE get_extra_handlers() registers routes
+    cm.files_handler_class = LockdownFileHandler
+
+    # Block /nbconvert/ via add_handlers (no files_handler_class hook exists)
     web_app = server_app.web_app
     base_url = web_app.settings["base_url"]
     web_app.add_handlers(
         r".*$",
         [
-            (url_path_join(base_url, r"/files/(.*)"), LargeFileBlockHandler),
             (url_path_join(base_url, r"/nbconvert/(.*)"), NbconvertBlockHandler),
         ],
     )
